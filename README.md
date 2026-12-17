@@ -27,10 +27,7 @@ The following methods are available for both SQL and MongoDB stores:
 
 | Methods               | Description                                                            |
 | --------------------- | ---------------------------------------------------------------------- |
-| **EnsureIndexesASC**  | Creates an ascending index (single or compound)                        |
-| **EnsureIndexesDESC** | Creates a descending index (single or compound)                        |
-| **EnsureIndexes**     | Creates an index with per-field direction control (ASC or DESC)        |
-| **EnsureManyIndexes** | Creates multiple indexes in a single round trip (batch via CreateMany) |
+| **EnsureIndexes**     | Dispatches index creation in the background (see `WaitIndexes`)        |
 | **WithTransaction**   | Starts a transaction and executes the transaction decorator            |
 | **Has**               | Returns true if an entity exists by id                                 |
 | **Count**             | Returns the number of entities by filtered query                       |
@@ -116,65 +113,33 @@ st.FindAll(ctx, filter, store.FindOptions{Sort: []store.SortField{
 
 ## Index Management
 
-Indexes should be created once at store initialization, before the store is used. The caller is responsible for handling errors.
-
-### Simple indexes
-
-`EnsureIndexesASC` creates ascending indexes. `EnsureIndexesDESC` creates descending indexes. Pass multiple fields to create a compound index with uniform direction.
+Declare indexes once, in the store constructor. `EnsureIndexes` returns right away: each definition is created in the background, at most 8 at a time.
 
 ```go
 func NewStore(db *mongo.Database) IssueStore {
     coll := db.Collection("issues")
     st := store.NewMongoStore[Issue](coll)
-
-    // compound index — all fields ASC
-    if err := st.EnsureIndexesASC("contract.id", "schedule.startDate"); err != nil {
-        panic(err)
-    }
-    // single field indexes
-    if err := st.EnsureIndexesASC("spaces.id"); err != nil {
-        panic(err)
-    }
-    if err := st.EnsureIndexesDESC("schedule.startDate"); err != nil {
-        panic(err)
-    }
-
+    st.EnsureIndexes(
+        store.NewIndex("code").Unique(),
+        store.NewIndex("contract.id", "schedule.startDate"),
+        store.NewIndex().Fields(
+            store.IndexField{Key: "startDate", Dir: store.ASC},
+            store.IndexField{Key: "price", Dir: store.DESC},
+        ),
+    )
     return &issueStore{Store: st, coll: coll}
 }
 ```
 
-### Mixed-direction compound indexes
-
-Use `EnsureIndexes` when fields in a compound index need different directions. Each `IndexField` specifies a key and a direction (`store.ASC` or `store.DESC`).
+A `Unique` index guards an invariant, so the app must wait for it before it starts writing. Call `WaitIndexes` after building every store: it waits for the `Unique` indexes dispatched so far and returns their errors. A failure in any other index goes to `slog.Default()` and does not stop the app.
 
 ```go
-// { startDate: 1, price: -1 }
-if err := st.EnsureIndexes(
-    store.IndexField{Key: "startDate", Dir: store.ASC},
-    store.IndexField{Key: "price",     Dir: store.DESC},
-); err != nil {
-    panic(err)
+if err := store.WaitIndexes(); err != nil {
+    log.Fatal(err)
 }
 ```
 
-`EnsureIndexesASC` and `EnsureIndexesDESC` are convenience wrappers over `EnsureIndexes`.
-
-### Batch index creation
-
-Use `EnsureIndexes` to create multiple indexes in a single MongoDB round trip (`CreateMany`). Each argument is a `[]IndexField` representing one index.
-
-```go
-if err := st.EnsureManyIndexes(
-    []store.IndexField{{Key: "spaces.id", Dir: store.ASC}},
-    []store.IndexField{{Key: "schedule.startDate", Dir: store.DESC}},
-    []store.IndexField{
-        {Key: "contract.id",         Dir: store.ASC},
-        {Key: "schedule.startDate",  Dir: store.ASC},
-    },
-); err != nil {
-    panic(err)
-}
-```
+When an existing index differs from its definition, it is dropped and created again.
 
 ### Partial indexes
 
@@ -186,7 +151,7 @@ st.EnsureIndexes(store.NewIndex("code").Unique().Partial(map[string]any{
 }))
 ```
 
-> **Note:** SQL implementation is not yet available. `EnsureIndex*` methods on SQL stores return `errors.New("method not implemented")`.
+> **Note:** SQL implementation is not yet available. `EnsureIndexes` on SQL stores does nothing.
 
 ## Tests coverage
 

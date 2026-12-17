@@ -39,62 +39,51 @@ func NewMongoStore[T any](coll *mongo.Collection) Store[T] {
 	}
 }
 
-// EnsureIndexes cria um ou mais índices com opções.
-func (s *mongoStore[T]) EnsureIndexes(defs ...*IndexDefinition) error {
-	if len(defs) == 0 {
-		return fmt.Errorf("nenhum índice fornecido")
+// EnsureIndexes despacha a criação dos índices em background; os Unique são esperados por WaitIndexes.
+func (s *mongoStore[T]) EnsureIndexes(defs ...*IndexDefinition) {
+	for _, def := range defs {
+		dispatchIndex(def != nil && def.unique, func() error { return s.ensureIndex(def) })
+	}
+}
+
+func (s *mongoStore[T]) ensureIndex(def *IndexDefinition) error {
+	model, err := buildMongoIndexModel(def)
+	if err != nil {
+		return fmt.Errorf("índice em %s: %w", s.coll.Name(), err)
 	}
 
+	name := getMongoIndexName(def)
+	if err = s.createIndex(def, model, name); err != nil {
+		return fmt.Errorf("índice %s em %s: %w", name, s.coll.Name(), err)
+	}
+	return nil
+}
+
+func (s *mongoStore[T]) createIndex(def *IndexDefinition, model mongo.IndexModel, name string) error {
 	ctx := context.Background()
-	docs, err := s.listIndexDocuments(ctx)
+	spec, err := s.findIndexDocumentByName(ctx, name)
 	if err != nil {
 		return err
 	}
 
-	existing := make(map[string]mongoIndexDocument, len(docs))
-	for _, doc := range docs {
-		existing[doc.Name] = doc
+	if spec != nil {
+		if indexMatchesDefinition(*spec, def, model) {
+			return nil
+		}
+		if err = s.coll.Indexes().DropOne(ctx, name); err != nil {
+			return err
+		}
 	}
 
-	for _, def := range defs {
-		model, err := buildMongoIndexModel(def)
-		if err != nil {
-			return err
-		}
-
-		name := getMongoIndexName(def)
-		if spec, ok := existing[name]; ok {
-			if indexMatchesDefinition(spec, def, model) {
-				continue
-			}
-
-			if err = s.coll.Indexes().DropOne(ctx, name); err != nil {
-				return err
-			}
-		}
-
-		if _, err = s.coll.Indexes().CreateOne(ctx, model); err != nil {
-			if isIgnorableIndexConflict(err) {
-				doc, docErr := s.findIndexDocumentByName(ctx, name)
-				if docErr != nil {
-					return docErr
-				}
-				if doc != nil && indexMatchesDefinition(*doc, def, model) {
-					continue
-				}
-			}
-			return err
-		}
-
+	if _, err = s.coll.Indexes().CreateOne(ctx, model); err != nil && isIgnorableIndexConflict(err) {
 		doc, docErr := s.findIndexDocumentByName(ctx, name)
 		if docErr != nil {
 			return docErr
 		}
-		if doc != nil {
-			existing[name] = *doc
+		if doc != nil && indexMatchesDefinition(*doc, def, model) {
+			return nil
 		}
 	}
-
 	return err
 }
 
