@@ -89,7 +89,7 @@ func (o *FindOptions) Initialize() {
 }
 
 type Store[T any] interface {
-	EnsureIndexes(defs ...*IndexDefinition) error
+	EnsureIndexes(defs ...*IndexDefinition)
 
 	WithTransaction(ctx context.Context, fn Transaction) (any, error)
 	Has(ctx context.Context, id any) bool

@@ -2359,6 +2359,13 @@ func TestMongoPerformance(t *testing.T) {
 
 // ==================== TESTES ENSURE INDEX ====================
 
+// ensureIndexes espera todos os índices, Unique ou não, para o teste ver o estado final.
+func ensureIndexes(st Store[TestEntity], defs ...*IndexDefinition) error {
+	st.EnsureIndexes(defs...)
+	allIndexes.Wait()
+	return WaitIndexes()
+}
+
 func listIndexNames(t *testing.T, coll *mongo.Collection) []string {
 	t.Helper()
 	specs, err := coll.Indexes().ListSpecifications(context.Background())
@@ -2391,7 +2398,7 @@ func TestEnsureIndex_ASC_Single(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc()))
 	assert.Contains(t, listIndexNames(t, collection), "name_1")
 }
 
@@ -2400,7 +2407,7 @@ func TestEnsureIndex_ASC_Compound(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name", "age").Asc()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name", "age").Asc()))
 	assert.Contains(t, listIndexNames(t, collection), "name_1_age_1")
 }
 
@@ -2409,7 +2416,7 @@ func TestEnsureIndex_DESC_Single(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Desc()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Desc()))
 	assert.Contains(t, listIndexNames(t, collection), "name_-1")
 }
 
@@ -2418,7 +2425,7 @@ func TestEnsureIndex_MixedDirection(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex().Fields(
+	assert.NoError(t, ensureIndexes(st, NewIndex().Fields(
 		IndexField{Key: "name", Dir: ASC},
 		IndexField{Key: "score", Dir: DESC},
 	)))
@@ -2430,7 +2437,7 @@ func TestEnsureIndex_Batch(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(
+	assert.NoError(t, ensureIndexes(st,
 		NewIndex("name").Asc(),
 		NewIndex("age").Desc(),
 		NewIndex().Fields(
@@ -2450,9 +2457,9 @@ func TestEnsureIndex_MultipleIndexes(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc()))
-	assert.NoError(t, st.EnsureIndexes(NewIndex("age").Asc()))
-	assert.NoError(t, st.EnsureIndexes(NewIndex("score").Desc()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("age").Asc()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("score").Desc()))
 
 	names := listIndexNames(t, collection)
 	assert.Contains(t, names, "name_1")
@@ -2465,7 +2472,7 @@ func TestEnsureIndex_Unique(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc().Unique()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc().Unique()))
 
 	spec, ok := getIndexSpecByName(t, collection, "name_1")
 	if assert.True(t, ok) {
@@ -2486,7 +2493,7 @@ func TestEnsureIndex_UniqueAndInsensitive(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc().Unique().Insensitive()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc().Unique().Insensitive()))
 
 	_, err := collection.InsertOne(context.Background(), TestEntity{ID: "1", Name: "same-name"})
 	assert.NoError(t, err)
@@ -2501,8 +2508,8 @@ func TestEnsureIndexes_ConflictingExistingIndexRecreatesIndex(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc()))
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc().Unique()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc().Unique()))
 
 	spec, ok := getIndexSpecByName(t, collection, "name_1")
 	if assert.True(t, ok) {
@@ -2520,8 +2527,8 @@ func TestEnsureIndexes_ConflictingUniqueAndInsensitiveRecreatesIndex(t *testing.
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc().Unique()))
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc().Unique().Insensitive()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc().Unique()))
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc().Unique().Insensitive()))
 
 	_, err := collection.InsertOne(context.Background(), TestEntity{ID: "1", Name: "same-name"})
 	assert.NoError(t, err)
@@ -2540,8 +2547,8 @@ func TestEnsureIndexes_ConflictingUniqueRecreationReturnsErrorOnDuplicates(t *te
 	assert.NoError(t, err)
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(NewIndex("name").Asc()))
-	err = st.EnsureIndexes(NewIndex("name").Asc().Unique())
+	assert.NoError(t, ensureIndexes(st, NewIndex("name").Asc()))
+	err = ensureIndexes(st, NewIndex("name").Asc().Unique())
 	assert.Error(t, err)
 
 	spec, ok := getIndexSpecByName(t, collection, "name_1")
@@ -2554,7 +2561,7 @@ func TestEnsureIndex_UniqueCompound(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, st.EnsureIndexes(
+	assert.NoError(t, ensureIndexes(st,
 		NewIndex("name", "age").Asc().Unique(),
 		NewIndex("score").Desc(),
 	))
@@ -2587,7 +2594,7 @@ func TestEnsureIndex_Partial(t *testing.T) {
 		})
 	}
 
-	assert.NoError(t, st.EnsureIndexes(partial()))
+	assert.NoError(t, ensureIndexes(st, partial()))
 	assert.Contains(t, listIndexNames(t, collection), "name_1")
 
 	_, err := collection.InsertOne(ctx, TestEntity{ID: "1", Name: "same", Active: false})
@@ -2610,7 +2617,7 @@ func TestEnsureIndex_Partial(t *testing.T) {
 	})
 
 	t.Run("filtro diferente recria o índice", func(t *testing.T) {
-		assert.NoError(t, st.EnsureIndexes(NewIndex("name").Unique().Partial(map[string]any{"age": map[string]any{"$gt": 50}})))
+		assert.NoError(t, ensureIndexes(st, NewIndex("name").Unique().Partial(map[string]any{"age": map[string]any{"$gt": 50}})))
 
 		_, err := collection.InsertOne(ctx, TestEntity{ID: "5", Name: "same", Active: true, Age: 41})
 		assert.NoError(t, err)
@@ -2643,11 +2650,39 @@ func TestIndexMatchesDefinition_ServerExpandedCollation(t *testing.T) {
 	assert.False(t, indexMatchesDefinition(spec, def, model))
 }
 
-func TestEnsureIndex_NilDefinition(t *testing.T) {
+func TestWaitIndexes_UniqueExistsAfterWait(t *testing.T) {
+	collection, cleanup := setupMongoTest(t)
+	defer cleanup()
+
+	NewMongoStore[TestEntity](collection).EnsureIndexes(NewIndex("name").Unique())
+	assert.NoError(t, WaitIndexes())
+
+	_, err := collection.InsertOne(context.Background(), TestEntity{ID: "1", Name: "same"})
+	assert.NoError(t, err)
+	_, err = collection.InsertOne(context.Background(), TestEntity{ID: "2", Name: "same"})
+	assert.Error(t, err)
+}
+
+func TestWaitIndexes_ReturnsUniqueFailure(t *testing.T) {
+	collection, cleanup := setupMongoTest(t)
+	defer cleanup()
+
+	_, err := collection.InsertMany(context.Background(), []any{
+		TestEntity{ID: "1", Name: "same"},
+		TestEntity{ID: "2", Name: "same"},
+	})
+	assert.NoError(t, err)
+
+	NewMongoStore[TestEntity](collection).EnsureIndexes(NewIndex("name").Unique())
+	assert.Error(t, WaitIndexes())
+}
+
+func TestWaitIndexes_IgnoresCommonIndexFailure(t *testing.T) {
 	collection, cleanup := setupMongoTest(t)
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	err := st.EnsureIndexes(nil)
-	assert.EqualError(t, err, "definição de índice inválida")
+	invalidPartial := NewIndex("score").Partial(map[string]any{"$bogus": 1})
+	assert.NoError(t, ensureIndexes(st, nil, invalidPartial, NewIndex("age")))
+	assert.Contains(t, listIndexNames(t, collection), "age_1")
 }

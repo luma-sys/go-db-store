@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -36,10 +35,9 @@ func NewSQLStore[T any](db *sql.DB, driver enum.DatabaseDriver, tableName string
 	}
 }
 
-// EnsureIndexes cria um ou mais índices com opções.
-func (s *SQLStore[T]) EnsureIndexes(_ ...*IndexDefinition) error {
+// EnsureIndexes ainda não é suportado em SQL.
+func (s *SQLStore[T]) EnsureIndexes(_ ...*IndexDefinition) {
 	// TODO: implement configurable batch index creation for SQL databases
-	return errors.New("method not implemented")
 }
 
 // WithTransaction executa uma transação no banco de dados
