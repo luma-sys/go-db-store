@@ -113,7 +113,7 @@ st.FindAll(ctx, filter, store.FindOptions{Sort: []store.SortField{
 
 ## Index Management
 
-Declare indexes once, in the store constructor. `EnsureIndexes` returns right away: each definition is created in the background, at most 8 at a time.
+Declare indexes once, in the store constructor. `EnsureIndexes` returns right away: each call runs in the background, alongside a bounded number of other calls.
 
 ```go
 func NewStore(db *mongo.Database) IssueStore {

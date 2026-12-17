@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
@@ -19,8 +20,14 @@ var (
 	indexesStart    time.Time
 )
 
-// dispatchIndex runs ensure in the background. Only Unique failures reach WaitIndexes: they guard an invariant, the rest only cost performance.
-func dispatchIndex(required bool, ensure func() error) {
+// isRequired: só o Unique garante invariante; os demais índices só custam performance.
+func isRequired(def *IndexDefinition) bool {
+	return def != nil && def.unique
+}
+
+// dispatchIndexes roda ensure em background; ensure devolve um erro por definição, na ordem de defs.
+func dispatchIndexes(defs []*IndexDefinition, ensure func([]*IndexDefinition) []error) {
+	required := slices.ContainsFunc(defs, isRequired)
 	allIndexes.Add(1)
 	if required {
 		requiredIndexes.Add(1)
@@ -39,23 +46,28 @@ func dispatchIndex(required bool, ensure func() error) {
 		}
 
 		indexSlots <- struct{}{}
-		err := ensure()
+		errs := ensure(defs)
 		<-indexSlots
 
 		indexMu.Lock()
 		defer indexMu.Unlock()
-		if err != nil && required {
-			requiredErrs = append(requiredErrs, err)
-		} else if err != nil {
+		for i, err := range errs {
+			if err == nil {
+				continue
+			}
 			slog.Default().Error("falha ao criar índice", "error", err)
+			if isRequired(defs[i]) {
+				requiredErrs = append(requiredErrs, err)
+			}
 		}
 		if pendingIndexes--; pendingIndexes == 0 {
-			slog.Default().Info("índices criados", "duration", time.Since(indexesStart))
+			slog.Default().Info("índices em background concluídos", "duration", time.Since(indexesStart))
 		}
 	}()
 }
 
 // WaitIndexes espera os índices Unique despachados até aqui e devolve o erro deles.
+// Chame depois de montar todos os stores: EnsureIndexes concorrente com a espera é uso indevido do WaitGroup.
 func WaitIndexes() error {
 	requiredIndexes.Wait()
 	indexMu.Lock()

@@ -41,50 +41,70 @@ func NewMongoStore[T any](coll *mongo.Collection) Store[T] {
 
 // EnsureIndexes despacha a criação dos índices em background; os Unique são esperados por WaitIndexes.
 func (s *mongoStore[T]) EnsureIndexes(defs ...*IndexDefinition) {
-	for _, def := range defs {
-		dispatchIndex(def != nil && def.unique, func() error { return s.ensureIndex(def) })
-	}
+	dispatchIndexes(defs, s.syncIndexes)
 }
 
-func (s *mongoStore[T]) ensureIndex(def *IndexDefinition) error {
+// syncIndexes devolve um erro por definição, na mesma ordem: um listIndexes serve a chamada inteira.
+func (s *mongoStore[T]) syncIndexes(defs []*IndexDefinition) []error {
+	ctx := context.Background()
+	errs := make([]error, len(defs))
+	docs, err := s.listIndexDocuments(ctx)
+	if err != nil {
+		for i := range errs {
+			errs[i] = fmt.Errorf("índices em %s: %w", s.coll.Name(), err)
+		}
+		return errs
+	}
+
+	existing := make(map[string]mongoIndexDocument, len(docs))
+	for _, doc := range docs {
+		existing[doc.Name] = doc
+	}
+	for i, def := range defs {
+		errs[i] = s.syncIndex(ctx, existing, def)
+	}
+	return errs
+}
+
+func (s *mongoStore[T]) syncIndex(ctx context.Context, existing map[string]mongoIndexDocument, def *IndexDefinition) error {
 	model, err := buildMongoIndexModel(def)
 	if err != nil {
 		return fmt.Errorf("índice em %s: %w", s.coll.Name(), err)
 	}
 
 	name := getMongoIndexName(def)
-	if err = s.createIndex(def, model, name); err != nil {
+	if err = s.recreateIfChanged(ctx, existing, def, model, name); err != nil {
 		return fmt.Errorf("índice %s em %s: %w", name, s.coll.Name(), err)
 	}
 	return nil
 }
 
-func (s *mongoStore[T]) createIndex(def *IndexDefinition, model mongo.IndexModel, name string) error {
-	ctx := context.Background()
-	spec, err := s.findIndexDocumentByName(ctx, name)
-	if err != nil {
-		return err
-	}
-
-	if spec != nil {
-		if indexMatchesDefinition(*spec, def, model) {
+func (s *mongoStore[T]) recreateIfChanged(ctx context.Context, existing map[string]mongoIndexDocument, def *IndexDefinition, model mongo.IndexModel, name string) error {
+	if spec, ok := existing[name]; ok {
+		if indexMatchesDefinition(spec, def, model) {
 			return nil
 		}
-		if err = s.coll.Indexes().DropOne(ctx, name); err != nil {
+		if err := s.coll.Indexes().DropOne(ctx, name); err != nil {
 			return err
 		}
 	}
 
-	if _, err = s.coll.Indexes().CreateOne(ctx, model); err != nil && isIgnorableIndexConflict(err) {
-		doc, docErr := s.findIndexDocumentByName(ctx, name)
-		if docErr != nil {
-			return docErr
-		}
-		if doc != nil && indexMatchesDefinition(*doc, def, model) {
-			return nil
-		}
+	_, err := s.coll.Indexes().CreateOne(ctx, model)
+	if err != nil && !isIgnorableIndexConflict(err) {
+		return err
 	}
-	return err
+
+	doc, docErr := s.findIndexDocumentByName(ctx, name)
+	if docErr != nil {
+		return docErr
+	}
+	if doc != nil {
+		existing[name] = *doc
+	}
+	if err != nil && (doc == nil || !indexMatchesDefinition(*doc, def, model)) {
+		return err
+	}
+	return nil
 }
 
 func buildMongoIndexModel(def *IndexDefinition) (mongo.IndexModel, error) {

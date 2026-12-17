@@ -2359,7 +2359,7 @@ func TestMongoPerformance(t *testing.T) {
 
 // ==================== TESTES ENSURE INDEX ====================
 
-// ensureIndexes waits for every dispatched index so assertions see the final state, Unique or not.
+// ensureIndexes espera todos os índices, Unique ou não, para o teste ver o estado final.
 func ensureIndexes(st Store[TestEntity], defs ...*IndexDefinition) error {
 	st.EnsureIndexes(defs...)
 	allIndexes.Wait()
@@ -2437,7 +2437,7 @@ func TestEnsureIndex_Batch(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, ensureIndexes(st, 
+	assert.NoError(t, ensureIndexes(st,
 		NewIndex("name").Asc(),
 		NewIndex("age").Desc(),
 		NewIndex().Fields(
@@ -2561,7 +2561,7 @@ func TestEnsureIndex_UniqueCompound(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, ensureIndexes(st, 
+	assert.NoError(t, ensureIndexes(st,
 		NewIndex("name", "age").Asc().Unique(),
 		NewIndex("score").Desc(),
 	))
@@ -2682,6 +2682,7 @@ func TestWaitIndexes_IgnoresCommonIndexFailure(t *testing.T) {
 	defer cleanup()
 
 	st := NewMongoStore[TestEntity](collection)
-	assert.NoError(t, ensureIndexes(st, nil, NewIndex(""), NewIndex("age")))
+	invalidPartial := NewIndex("score").Partial(map[string]any{"$bogus": 1})
+	assert.NoError(t, ensureIndexes(st, nil, invalidPartial, NewIndex("age")))
 	assert.Contains(t, listIndexNames(t, collection), "age_1")
 }
