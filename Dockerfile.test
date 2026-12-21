@@ -1,5 +1,5 @@
 # Dockerfile para executar testes unitários do go-db-store
-FROM golang:1.25
+FROM golang:1.27.5
 
 # Define diretório de trabalho
 WORKDIR /app
