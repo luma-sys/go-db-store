@@ -132,7 +132,7 @@ test:
 
 ## 🏗️ Files
 
-- `Dockerfile.test` - Docker image based on `golang:1.25`
+- `Dockerfile.test` - Docker image based on `golang:1.27.5`
 - `docker-compose.test.yml` - Docker Compose configuration
 - `test-docker.sh` - Helper script for simplified execution
 - `.dockerignore` - Files ignored during build
